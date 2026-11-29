@@ -3,45 +3,17 @@ import { onMounted, watch, ref, nextTick, computed, inject } from "vue";
 import type { PrintElement } from "@/types";
 import { useDesignerStore } from "@/stores/designer";
 import { normalizeVariableKey } from "@/utils/variables";
-import { usePrintSettings } from "@/composables/usePrintSettings";
-
 const props = defineProps<{
   element: PrintElement;
 }>();
 
 const store = useDesignerStore();
-const { printQuality } = usePrintSettings();
 const registerRenderTask = inject<((task: Promise<void>) => void) | null>(
   "registerRenderTask",
   null,
 );
 
-const barcodeRef = ref<HTMLImageElement | null>(null);
-
-const getPrintQualityScale = () => {
-  if (printQuality.value === "fast") return 0.5;
-  if (printQuality.value === "high") return 1.5;
-  if (printQuality.value === "ultra") return 2;
-  return 1;
-};
-
-const waitForImageReady = async (img: HTMLImageElement) => {
-  if (typeof img.decode === "function") {
-    try {
-      await img.decode();
-      return;
-    } catch {
-      // Fall back to load/error events below.
-    }
-  }
-
-  if (img.complete) return;
-
-  await new Promise<void>((resolve) => {
-    img.addEventListener("load", () => resolve(), { once: true });
-    img.addEventListener("error", () => resolve(), { once: true });
-  });
-};
+const barcodeRef = ref<SVGSVGElement | null>(null);
 
 const resolvedContent = computed(() => {
   const variable = props.element.variable || "";
@@ -80,42 +52,54 @@ const resolvedContent = computed(() => {
 });
 
 const renderBarcode = async () => {
-  if (!barcodeRef.value) return;
+  const svg = barcodeRef.value;
+  if (!svg) return;
+  svg.replaceChildren();
   try {
     const jsBarcodeModule = await import("jsbarcode");
     const JsBarcode = (jsBarcodeModule as any)?.default || jsBarcodeModule;
     const content = resolvedContent.value;
     const style = props.element.style as any;
-    const qualityScale = getPrintQualityScale();
-    const canvas = document.createElement("canvas");
 
-    JsBarcode(canvas, content, {
+    JsBarcode(svg, content, {
       format: style.barcodeFormat || "CODE128",
       lineColor: style.color || "#000000",
-      width: (Number(style.barcodeWidth) || 2) * qualityScale,
-      height: (Number(style.barcodeHeight) || 40) * qualityScale,
+      width: Number(style.barcodeWidth) || 2,
+      height: Number(style.barcodeHeight) || 40,
       displayValue: style.showText !== false && style.showText !== "false",
       fontOptions: style.fontOptions || "",
       font: style.font || "monospace",
       textAlign: style.textAlign || "center",
       textPosition: style.textPosition || "bottom",
-      textMargin: (Number(style.textMargin) || 2) * qualityScale,
-      fontSize: (Number(style.fontSize) || 20) * qualityScale,
+      textMargin: Number(style.textMargin) || 2,
+      fontSize: Number(style.fontSize) || 20,
       background: "transparent",
-      margin: (Number(style.margin) || 0) * qualityScale,
+      margin: Number(style.margin) || 0,
     });
 
-    barcodeRef.value.src = canvas.toDataURL("image/png");
-    await waitForImageReady(barcodeRef.value);
+    const svgLength = (value: string | null, fallback: number) => {
+      const parsed = Number.parseFloat(value || "");
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+    };
+    const width = svgLength(svg.getAttribute("width"), 100);
+    const height = svgLength(svg.getAttribute("height"), 100);
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("width", "100%");
+    svg.setAttribute("height", "100%");
   } catch (e) {
+    svg.replaceChildren();
     console.error("Barcode render error", e);
+    throw e;
   }
 };
 
-onMounted(() => {
+const scheduleRender = () => {
   const task = nextTick().then(renderBarcode);
   if (registerRenderTask) registerRenderTask(task);
-});
+  else task.catch(() => undefined);
+};
+
+onMounted(scheduleRender);
 
 watch(
   () => [
@@ -124,15 +108,11 @@ watch(
     props.element.style,
     props.element.width,
     props.element.height,
-    printQuality.value,
     store.isExporting,
     store.testData,
     (store as any).variables,
   ],
-  () => {
-    const task = nextTick().then(renderBarcode);
-    if (registerRenderTask) registerRenderTask(task);
-  },
+  scheduleRender,
   { deep: true },
 );
 </script>
@@ -253,9 +233,10 @@ export const elementPropertiesSchema: ElementPropertiesSchema = {
 
 <template>
   <div class="w-full h-full flex items-center justify-center overflow-hidden">
-    <img
+    <svg
       ref="barcodeRef"
-      class="w-full h-full object-contain pointer-events-none"
+      class="w-full h-full pointer-events-none"
+      role="img"
     />
   </div>
 </template>

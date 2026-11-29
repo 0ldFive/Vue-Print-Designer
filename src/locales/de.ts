@@ -833,6 +833,12 @@ export default {
     printQualityUltra: "Ultra",
     printQualityDesc:
       "Legen Sie die Renderqualität für Bildexport und Druck fest",
+    pdfImageEncoding: "PDF-Bildkodierung",
+    pdfImageEncodingJpeg: "JPEG",
+    pdfImageEncodingAuto: "Automatisch",
+    pdfImageEncodingLossless: "Verlustfrei",
+    pdfImageEncodingDesc:
+      "Automatisch: Schwarzweiß-Seiten werden als verlustfreie 1-Bit-Bitmaps mit 300 dpi ausgegeben; bei Farbseiten wird die kleinere Variante aus verlustfrei und JPEG verwendet.",
     exportImageMerged: "Bild als Einzelbild exportieren",
     exportImageMergedDesc:
       "Wenn aus, wird jede Seite als separates Bild in einer ZIP-Datei exportiert.",

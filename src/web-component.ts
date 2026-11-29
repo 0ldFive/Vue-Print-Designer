@@ -7,6 +7,7 @@ import { useTheme } from "./composables/useTheme";
 import { usePrint } from "./utils/print";
 import {
   usePrintSettings,
+  type PdfImageEncoding,
   type PrintMode,
   type PrintOptions,
   type PrintQuality,
@@ -72,6 +73,8 @@ export type DesignerExportRequest = {
   filename?: string;
   filenamePrefix?: string;
   merged?: boolean;
+  /** 保留兼容参数；PDF 导出始终嵌入原图。 */
+  imageEncoding?: PdfImageEncoding;
   onProgress?: DesignerProgressCallback;
 };
 
@@ -91,6 +94,8 @@ export type DesignerBatchItem = {
 
 export type DesignerBatchExportRequest = {
   filename?: string;
+  /** 保留兼容参数；批量 PDF 导出始终嵌入原图。 */
+  imageEncoding?: PdfImageEncoding;
   onProgress?: DesignerProgressCallback;
 };
 
@@ -820,6 +825,7 @@ class PrintDesignerElement extends HTMLElement {
         await this.printApi.exportPdf(
           this.getPrintPages(),
           request.filename || "print-design.pdf",
+          { imageEncoding: request.imageEncoding },
         );
         this.dispatchEvent(
           new CustomEvent("exported", { detail: { request } }),
@@ -850,6 +856,8 @@ class PrintDesignerElement extends HTMLElement {
         const blob = await this.printApi.getPdfBlob(this.getPrintPages(), {
           phase: "pdf",
           showProgress: true,
+          imageEncoding: request.imageEncoding,
+          vector: true,
         });
         this.dispatchEvent(
           new CustomEvent("exported", { detail: { request, blob } }),
@@ -894,6 +902,7 @@ class PrintDesignerElement extends HTMLElement {
       const blob = await this.printApi.getBatchPdfBlob(
         items,
         this.getPrintPages(),
+        { imageEncoding: request.imageEncoding },
       );
       this.dispatchEvent(
         new CustomEvent("exported", {
@@ -933,6 +942,7 @@ class PrintDesignerElement extends HTMLElement {
         items,
         this.getPrintPages(),
         request.filename || "print-batch.pdf",
+        { imageEncoding: request.imageEncoding },
       );
       this.dispatchEvent(
         new CustomEvent("exported", {

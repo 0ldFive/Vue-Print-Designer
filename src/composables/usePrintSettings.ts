@@ -1,5 +1,8 @@
 import { computed, reactive, ref, watch, type ComputedRef } from "vue";
 import { appendClientHost } from "@/utils/clientHost";
+import type { PdfImageEncoding } from "@/utils/print/renderEngine/pageRaster";
+
+export type { PdfImageEncoding };
 
 export type PrintMode = "browser" | "local" | "remote";
 export type ConnectionStatus =
@@ -86,6 +89,7 @@ interface PrintSettingsState {
   silentPrint: ReturnType<typeof ref<boolean>>;
   exportImageMerged: ReturnType<typeof ref<boolean>>;
   printQuality: ReturnType<typeof ref<PrintQuality>>;
+  pdfImageEncoding: ReturnType<typeof ref<PdfImageEncoding>>;
   localClientPreview: ReturnType<typeof ref<boolean>>;
   localClientPreviewMode: ReturnType<typeof ref<PreviewMode>>;
   localSettings: LocalConnectionSettings;
@@ -146,6 +150,7 @@ const storageKeys = {
   silentPrint: "print-designer-silent-print",
   exportImageMerged: "print-designer-export-image-merged",
   printQuality: "print-designer-print-quality",
+  pdfImageEncoding: "print-designer-pdf-image-encoding",
   localClientPreview: "print-designer-local-client-preview",
   localClientPreviewMode: "print-designer-local-client-preview-mode",
   localSettings: "print-designer-local-settings",
@@ -329,6 +334,21 @@ const createState = (): PrintSettingsState => {
 
   const printQuality = ref<PrintQuality>(defaultQuality);
 
+  const pdfImageEncodingStr = localStorage.getItem(
+    storageKeys.pdfImageEncoding,
+  ) as string | null;
+  const validPdfImageEncodings: PdfImageEncoding[] = [
+    "jpeg",
+    "auto",
+    "lossless",
+  ];
+  const pdfImageEncoding = ref<PdfImageEncoding>(
+    pdfImageEncodingStr &&
+      validPdfImageEncodings.includes(pdfImageEncodingStr as PdfImageEncoding)
+      ? (pdfImageEncodingStr as PdfImageEncoding)
+      : "auto",
+  );
+
   const localSettings = reactive(
     loadJson(storageKeys.localSettings, defaultLocalSettings),
   );
@@ -434,6 +454,10 @@ const createState = (): PrintSettingsState => {
 
   watch(exportImageMerged, (value) => {
     localStorage.setItem(storageKeys.exportImageMerged, String(value));
+  });
+
+  watch(pdfImageEncoding, (value) => {
+    localStorage.setItem(storageKeys.pdfImageEncoding, value);
   });
 
   watch(localClientPreview, (value) => {
@@ -1117,6 +1141,7 @@ const createState = (): PrintSettingsState => {
     silentPrint,
     exportImageMerged,
     printQuality,
+    pdfImageEncoding,
     localClientPreview,
     localClientPreviewMode,
     localSettings,

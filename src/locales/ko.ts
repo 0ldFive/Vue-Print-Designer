@@ -822,6 +822,12 @@ export default {
     printQualityUltra: "최고",
     printQualityDesc:
       "이미지 내보내기와 인쇄를 위한 렌더링 품질을 설정합니다",
+    pdfImageEncoding: "PDF 이미지 인코딩",
+    pdfImageEncodingJpeg: "JPEG",
+    pdfImageEncodingAuto: "자동",
+    pdfImageEncodingLossless: "무손실",
+    pdfImageEncodingDesc:
+      "자동: 흑백 페이지는 300 dpi 무손실 1비트 비트맵으로 변환하고, 컬러 페이지는 무손실과 JPEG 중 용량이 작은 쪽을 사용합니다.",
     exportImageMerged: "이미지를 단일 파일로 내보내기",
     exportImageMergedDesc:
       "끄면 각 페이지를 ZIP 파일 내 개별 이미지로 내보냅니다.",

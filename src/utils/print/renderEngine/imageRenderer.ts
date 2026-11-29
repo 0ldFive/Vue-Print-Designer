@@ -12,8 +12,10 @@ import {
   isShadowDomContent,
   lockViewportScroll,
 } from "../dom";
-import { generatePageImages } from "./domToImage";
-import { buildPdfFromJpegs } from "./pdfBuilder";
+import { usePrintSettings } from "@/composables/usePrintSettings";
+import { generatePageImages, generatePageRasters } from "./domToImage";
+import { buildPdfFromPages } from "./pdfBuilder";
+import type { PdfImageEncoding, PdfPageImage } from "./pageRaster";
 import type {
   DesignerStore,
   PrepareEnvironmentFn,
@@ -41,6 +43,11 @@ export interface ImageRendererDeps {
     copyFooter: boolean,
   ) => number;
   updatePageNumbers: (container: HTMLElement, totalPages: number) => void;
+}
+
+/** PDF 导出可选参数，缺省时读取全局设置。 */
+export interface PdfEncodingOptions {
+  imageEncoding?: PdfImageEncoding;
 }
 
 // 创建图片/PDF 渲染模块：负责 HTML 预处理、分页截图与 PDF 生成。
@@ -350,7 +357,7 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
   // mode="preview"（默认）保留去重后的 <style>+class 形式以减小体积；
   // mode="export" 输出完全内联、无 class/数据属性的独立 HTML 文档。
   const getPrintHtml = async (
-    content?: HTMLElement[],
+    content?: RenderContent,
     options: {
       mode?: "preview" | "export";
       onStageProgress?: (progress: {
@@ -459,6 +466,8 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
       });
 
       if (mode === "export") {
+        // 清理会移除所有 class，但保留 id；打印文档靠该 id 定位根节点与每页容器。
+        previewContainer.id = "print-export-root";
         cleanupForExport(previewContainer);
       } else {
         deduplicateInlineStyles(previewContainer);
@@ -1052,6 +1061,43 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
     return { container, tempWrapper: tempHost, pagesCount };
   };
 
+  // 每次调用 usePrintSettings 都会新建状态与 watcher，这里复用一份。
+  let cachedPrintSettings: ReturnType<typeof usePrintSettings> | null = null;
+  const getPrintSettings = () => {
+    if (!cachedPrintSettings) cachedPrintSettings = usePrintSettings();
+    return cachedPrintSettings;
+  };
+
+  // 解析本次导出的 PDF 图像编码：显式参数优先，其次全局设置，最后回退 auto。
+  const resolveImageEncoding = (
+    explicit?: PdfImageEncoding,
+  ): PdfImageEncoding => {
+    if (explicit) return explicit;
+    try {
+      return getPrintSettings().pdfImageEncoding.value ?? "auto";
+    } catch {
+      return "auto";
+    }
+  };
+
+  // 将每页 DOM 编码为 PDF 图像，按编码策略分派到 JPEG / 二值 Flate / RGB Flate。
+  const renderPageRasters = async (
+    container: HTMLElement,
+    width: number,
+    height: number,
+    options?: {
+      imageEncoding?: PdfImageEncoding;
+      onPageRendered?: (current: number, total: number) => void;
+    },
+  ): Promise<PdfPageImage[]> => {
+    return generatePageRasters(container, width, height, {
+      canvasBackground: store.canvasBackground,
+      showRenderDebugLogs: store.showRenderDebugLogs,
+      imageEncoding: resolveImageEncoding(options?.imageEncoding),
+      onPageRendered: options?.onPageRendered,
+    });
+  };
+
   // 将每页 DOM 渲染为 JPEG DataURL（委托给 domToImage 模块）。
   const renderPageImages = async (
     container: HTMLElement,
@@ -1066,8 +1112,11 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
     });
   };
 
-  // 生成 PDF 文档对象，并按页写入截图图像。
-  const createPdfDocument = async (content: RenderContent) => {
+  // 生成 PDF 文档对象，并按编码策略写入每页图像。
+  const createPdfDocument = async (
+    content: RenderContent,
+    options?: PdfEncodingOptions,
+  ) => {
     const startTime = performance.now();
     if (store.showRenderDebugLogs) {
       console.log(`[Render Debug] Starting createPdfDocument`);
@@ -1108,11 +1157,13 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
         console.log(`[Render Debug] PDF processContentForImage took ${(performance.now() - processStart).toFixed(2)}ms`); // 包括克隆DOM、清洗、等20ms以及处理分页的耗时
       }
 
-      const pageImages = await renderPageImages(container, width, height);
+      const pageRasters = await renderPageRasters(container, width, height, {
+        imageEncoding: options?.imageEncoding,
+      });
 
       const addImagesStart = performance.now();
 
-      const pdf = buildPdfFromJpegs(pageImages, widthMm, heightMm);
+      const pdf = buildPdfFromPages(pageRasters, widthMm, heightMm);
 
       if (store.showRenderDebugLogs) {
         console.log(`[Render Debug] addImage to PDF took ${(performance.now() - addImagesStart).toFixed(2)}ms`);
@@ -1135,12 +1186,14 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
     }
   };
 
-  // 批量套打：复用单个 iframe 逐条渲染不同变量 → 累积每页 JPEG → 一次性合成多页 PDF。
+  // 批量套打：复用单个 iframe 逐条渲染不同变量 → 累积每页图像 → 一次性合成多页 PDF。
   // 与“逐条 createPdfDocument + 手动拼接”产物等价，但只挂一次 iframe、只建一次 PDF。
   const createBatchPdfDocument = async (
     items: BatchRenderItem[],
     content: RenderContent,
-    options?: { onProgress?: (current: number, total: number) => void },
+    options?: PdfEncodingOptions & {
+      onProgress?: (current: number, total: number) => void;
+    },
   ) => {
     const restore = await prepareEnvironment({
       mutateStore: false,
@@ -1158,7 +1211,7 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
     const heightMm = pxToMm(height);
 
     let session: ReusableRenderSession | null = null;
-    const allPageImages: string[] = [];
+    const allPageRasters: PdfPageImage[] = [];
 
     try {
       session = await createReusableRenderSession(content);
@@ -1182,8 +1235,10 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
               getComputedStyleFn,
             );
           tempWrapper = wrapper;
-          const pageImages = await renderPageImages(container, width, height);
-          for (const img of pageImages) allPageImages.push(img);
+          const pageRasters = await renderPageRasters(container, width, height, {
+            imageEncoding: options?.imageEncoding,
+          });
+          for (const raster of pageRasters) allPageRasters.push(raster);
         } finally {
           if (tempWrapper && tempWrapper.parentNode) {
             tempWrapper.parentNode.removeChild(tempWrapper);
@@ -1193,7 +1248,7 @@ export const createImageRenderer = (deps: ImageRendererDeps) => {
         options?.onProgress?.(i + 1, total);
       }
 
-      return buildPdfFromJpegs(allPageImages, widthMm, heightMm);
+      return buildPdfFromPages(allPageRasters, widthMm, heightMm);
     } finally {
       if (session) session.dispose();
       restoreViewport();

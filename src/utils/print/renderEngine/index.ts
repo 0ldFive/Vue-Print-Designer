@@ -1,6 +1,7 @@
 import { createIframeRenderer } from "./iframeRenderer";
 import { createPagination } from "./pagination";
 import { createImageRenderer } from "./imageRenderer";
+import { createVectorRenderer } from "./vectorRenderer";
 import type {
   DesignerStore,
   PrepareEnvironmentFn,
@@ -37,6 +38,14 @@ export const createRenderEngine = (deps: {
     handleTablePagination,
     updatePageNumbers,
   });
+  const { createVectorPdfDocument, createBatchVectorPdfDocument } =
+    createVectorRenderer({
+      store,
+      prepareEnvironment,
+      resolveRenderSource,
+      createReusableRenderSession,
+      processContentForImage,
+    });
 
   return {
     getPrintHtml,
@@ -45,5 +54,7 @@ export const createRenderEngine = (deps: {
     generatePageImages,
     createPdfDocument,
     createBatchPdfDocument,
+    createVectorPdfDocument,
+    createBatchVectorPdfDocument,
   };
 };

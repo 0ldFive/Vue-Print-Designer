@@ -793,6 +793,12 @@ export default {
     printQualityHigh: "高清",
     printQualityUltra: "極清",
     printQualityDesc: "設置導出圖片和打印時的渲染質量",
+    pdfImageEncoding: "PDF 圖像編碼",
+    pdfImageEncodingJpeg: "JPEG",
+    pdfImageEncodingAuto: "自動",
+    pdfImageEncodingLossless: "無損",
+    pdfImageEncodingDesc:
+      "自動：黑白頁面按 300 dpi 轉爲無損二值點陣圖，彩色頁面在無損與 JPEG 間取體積更小者。",
     exportImageMerged: "導出爲整張圖片",
     exportImageMergedDesc: "關閉後將每一頁導出爲單張圖片，並打包爲 ZIP。",
     languageDesc: "選擇界面的顯示語言。",

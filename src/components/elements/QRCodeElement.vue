@@ -3,46 +3,18 @@ import { onMounted, watch, ref, nextTick, computed, inject } from "vue";
 import type { PrintElement } from "@/types";
 import { useDesignerStore } from "@/stores/designer";
 import { normalizeVariableKey } from "@/utils/variables";
-import { usePrintSettings } from "@/composables/usePrintSettings";
-
 const props = defineProps<{
   element: PrintElement;
 }>();
 
 const store = useDesignerStore();
-const { printQuality } = usePrintSettings();
 const registerRenderTask = inject<((task: Promise<void>) => void) | null>(
   "registerRenderTask",
   null,
 );
 
-const qrSrc = ref("");
-const qrRef = ref<HTMLImageElement | null>(null);
-
-const getPrintQualityScale = () => {
-  if (printQuality.value === "fast") return 0.5;
-  if (printQuality.value === "high") return 1.5;
-  if (printQuality.value === "ultra") return 2;
-  return 1;
-};
-
-const waitForImageReady = async (img: HTMLImageElement) => {
-  if (typeof img.decode === "function") {
-    try {
-      await img.decode();
-      return;
-    } catch {
-      // Fall back to load/error events below.
-    }
-  }
-
-  if (img.complete) return;
-
-  await new Promise<void>((resolve) => {
-    img.addEventListener("load", () => resolve(), { once: true });
-    img.addEventListener("error", () => resolve(), { once: true });
-  });
-};
+const qrSvg = ref("");
+const qrRef = ref<HTMLDivElement | null>(null);
 
 const resolvedContent = computed(() => {
   const variable = props.element.variable || "";
@@ -83,21 +55,13 @@ const resolvedContent = computed(() => {
 });
 
 const renderQR = async () => {
+  qrSvg.value = "";
   try {
     const qrcodeModule = await import("qrcode");
     const QRCode = (qrcodeModule as any)?.default || qrcodeModule;
     const content = resolvedContent.value;
-    const qualityScale = getPrintQualityScale();
-    const pixelWidth = Math.max(
-      64,
-      Math.ceil(
-        Math.max(props.element.width || 0, props.element.height || 0) *
-          qualityScale,
-      ),
-    );
-
-    qrSrc.value = await QRCode.toDataURL(content, {
-      width: pixelWidth,
+    qrSvg.value = await QRCode.toString(content, {
+      type: "svg",
       margin: 0,
       color: {
         dark: props.element.style.color || "#000000",
@@ -108,16 +72,25 @@ const renderQR = async () => {
     });
 
     await nextTick();
-    if (qrRef.value) await waitForImageReady(qrRef.value);
+    const svg = qrRef.value?.querySelector("svg");
+    if (svg) {
+      svg.setAttribute("width", "100%");
+      svg.setAttribute("height", "100%");
+    }
   } catch (e) {
+    qrSvg.value = "";
     console.error("QR render error", e);
+    throw e;
   }
 };
 
-onMounted(() => {
+const scheduleRender = () => {
   const task = nextTick().then(renderQR);
   if (registerRenderTask) registerRenderTask(task);
-});
+  else task.catch(() => undefined);
+};
+
+onMounted(scheduleRender);
 
 watch(
   () => [
@@ -126,15 +99,11 @@ watch(
     props.element.style,
     props.element.width,
     props.element.height,
-    printQuality.value,
     store.isExporting,
     store.testData,
     (store as any).variables,
   ],
-  () => {
-    const task = nextTick().then(renderQR);
-    if (registerRenderTask) registerRenderTask(task);
-  },
+  scheduleRender,
   { deep: true },
 );
 </script>
@@ -192,13 +161,9 @@ export const elementPropertiesSchema: ElementPropertiesSchema = {
 </script>
 
 <template>
-  <div class="w-full h-full flex items-center justify-center overflow-hidden">
-    <img
-      ref="qrRef"
-      v-if="qrSrc"
-      :src="qrSrc"
-      class="w-full h-full object-contain pointer-events-none"
-      draggable="false"
-    />
-  </div>
+  <div
+    ref="qrRef"
+    class="w-full h-full flex items-center justify-center overflow-hidden pointer-events-none [&>svg]:w-full [&>svg]:h-full"
+    v-html="qrSvg"
+  ></div>
 </template>

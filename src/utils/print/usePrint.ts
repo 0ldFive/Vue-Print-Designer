@@ -5,6 +5,7 @@ import { useDesignerStore } from "@/stores/designer";
 import { ElementType, type Page } from "@/types";
 import {
   usePrintSettings,
+  type PdfImageEncoding,
   type PrintQuality,
   type PrintMode,
   type PrintOptions,
@@ -18,6 +19,7 @@ import {
   multiLabelSettingsFromElement,
 } from "@/utils/multiLabel";
 import { isShadowDomContent, lockViewportScroll } from "./dom";
+import { mountPrintDocument } from "./printDocument";
 import { createPrintExecutor } from "./printChannel";
 import { createRenderEngine } from "./renderEngine";
 import { createZipBlob } from "./zipBuilder";
@@ -263,6 +265,8 @@ export const usePrint = () => {
     generatePageImages,
     createPdfDocument,
     createBatchPdfDocument,
+    createVectorPdfDocument,
+    createBatchVectorPdfDocument,
   } = createRenderEngine({
     store,
     createRepeatedPages,
@@ -312,9 +316,13 @@ export const usePrint = () => {
     };
   };
 
+  // 保留兼容参数；PDF 导出始终嵌入原图，不读取图像编码设置。
+  type PdfExportOptions = { imageEncoding?: PdfImageEncoding };
+
   const exportPdf = async (
     content?: HTMLElement | string | HTMLElement[],
     filename = "print-design.pdf",
+    options: PdfExportOptions = {},
   ) => {
     let reachedComplete = false;
     const ticker = createProgressTicker({
@@ -329,7 +337,7 @@ export const usePrint = () => {
       const targetContent =
         content ||
         (Array.from(document.querySelectorAll(".print-page")) as HTMLElement[]);
-      const pdf = await createPdfDocument(targetContent);
+      const pdf = await createVectorPdfDocument(targetContent);
       ticker.stop({
         current: 97,
         message: i18n.global.t("statusBar.progress.saving"),
@@ -412,14 +420,10 @@ export const usePrint = () => {
   const printPdfBlobInBrowser = async (blob: Blob) => {
     const blobUrl = URL.createObjectURL(blob);
 
-    const isEdge = /Edg\//.test(navigator.userAgent);
-    if (isEdge) {
-      const popup = window.open(blobUrl, "_blank", "noopener,noreferrer");
-      if (!popup) {
-        URL.revokeObjectURL(blobUrl);
-        return;
-      }
-
+    // 统一优先走新窗口：Chrome 用隐藏 iframe 打印 PDF 会让原生打印预览一直
+    // 停在“正在加载预览”，而新窗口打印在 Chrome / Edge 下都正常。
+    const popup = window.open(blobUrl, "_blank");
+    if (popup) {
       let blobRevoked = false;
       const revokeBlob = () => {
         if (blobRevoked) return;
@@ -428,19 +432,29 @@ export const usePrint = () => {
       };
 
       popup.addEventListener("afterprint", revokeBlob);
-      popup.addEventListener("beforeunload", revokeBlob);
+      popup.addEventListener("pagehide", revokeBlob);
 
-      popup.onload = () => {
+      let triggered = false;
+      const triggerPrint = () => {
+        if (triggered || popup.closed) return;
+        triggered = true;
         try {
           popup.focus();
           popup.print();
+        } catch (error) {
+          console.error("Print failed", error);
         } finally {
-          // Fallback: in case neither afterprint nor beforeunload fires.
           setTimeout(revokeBlob, 60_000);
         }
       };
+
+      popup.onload = triggerPrint;
+      // 部分浏览器对 blob 地址的 PDF 不派发 load，补一个定时兜底。
+      setTimeout(triggerPrint, 1_500);
       return { status: "success", mode: "browser" };
     }
+
+    // 弹窗被拦截时才退回隐藏 iframe。
 
     await new Promise<void>((resolve) => {
       const iframe = document.createElement("iframe");
@@ -493,10 +507,23 @@ export const usePrint = () => {
     const restoreViewport = lockViewportScroll(!isShadowDomContent(content));
     try {
       store.setPrintProgress({ phase: "print", current: 0, total: 1, message: i18n.global.t("statusBar.progress.rendering") });
-      const pdf = await createPdfDocument(content);
+
+      // 不生成 PDF：排版结果直接挂进当前文档，用 @media print 控制显隐后调
+      // window.print()。既不跳页，也不会经过 PDF 查看器导致打印预览卡住。
+      const html = await getPrintHtml(content, { mode: "export" });
+      const { width, height } = resolveRenderCanvasSize(
+        store.canvasSize,
+        store.pages,
+        store.continuousPaper,
+      );
+      const mounted = mountPrintDocument({
+        html,
+        widthPx: width,
+        heightPx: height,
+      });
       store.setPrintProgress({ phase: "print", current: 1, total: 1, message: i18n.global.t("statusBar.progress.printing") });
-      const blob = pdf.output("blob");
-      return await printPdfBlobInBrowser(blob);
+      await mounted.print();
+      return { status: "success", mode: "browser" };
     } catch (error) {
       console.error("Print failed", error);
       toast.error("Print failed");
@@ -729,6 +756,9 @@ export const usePrint = () => {
       showProgress?: boolean;
       phase?: string;
       message?: string;
+      imageEncoding?: PdfImageEncoding;
+      /** 导出接口使用矢量；打印通道缺省保留位图 PDF。 */
+      vector?: boolean;
     } = {},
   ) => {
     const showProgress = options.showProgress !== false;
@@ -762,7 +792,11 @@ export const usePrint = () => {
         }, 120);
       }
 
-      const pdf = await createPdfDocument(content);
+      const pdf = options.vector
+        ? await createVectorPdfDocument(content)
+        : await createPdfDocument(content, {
+            imageEncoding: options.imageEncoding,
+          });
       if (showProgress) {
         if (ticker !== null) {
           window.clearInterval(ticker);
@@ -829,6 +863,8 @@ export const usePrint = () => {
     options?: PrintOptions;
     format?: "pdf" | "label";
     label?: LabelPrintOptions;
+    /** 保留兼容参数；批量 PDF 导出始终嵌入原图。 */
+    imageEncoding?: PdfImageEncoding;
   };
 
   const resolveBatchContent = (
@@ -855,16 +891,23 @@ export const usePrint = () => {
   const getBatchPdfBlob = async (
     items: BatchPrintItem[],
     content?: HTMLElement | string | HTMLElement[],
-    options: { onProgress?: (current: number, total: number) => void } = {},
+    options: {
+      onProgress?: (current: number, total: number) => void;
+      imageEncoding?: PdfImageEncoding;
+    } = {},
   ) => {
     const report = reportBatchProgress("pdf");
     try {
-      const pdf = await createBatchPdfDocument(items, resolveBatchContent(content), {
-        onProgress: (current, total) => {
-          report(current, total);
-          options.onProgress?.(current, total);
+      const pdf = await createBatchVectorPdfDocument(
+        items,
+        resolveBatchContent(content),
+        {
+          onProgress: (current, total) => {
+            report(current, total);
+            options.onProgress?.(current, total);
+          },
         },
-      });
+      );
       return pdf.output("blob");
     } finally {
       store.setPrintProgress(null);
@@ -875,12 +918,15 @@ export const usePrint = () => {
     items: BatchPrintItem[],
     content?: HTMLElement | string | HTMLElement[],
     filename = "print-batch.pdf",
+    options: PdfExportOptions = {},
   ) => {
     const report = reportBatchProgress("pdf");
     try {
-      const pdf = await createBatchPdfDocument(items, resolveBatchContent(content), {
-        onProgress: report,
-      });
+      const pdf = await createBatchVectorPdfDocument(
+        items,
+        resolveBatchContent(content),
+        { onProgress: report },
+      );
       pdf.save(filename.endsWith(".pdf") ? filename : `${filename}.pdf`);
     } finally {
       store.setPrintProgress(null);
@@ -994,6 +1040,7 @@ export const usePrint = () => {
 
     const report = reportBatchProgress("print");
     const pdf = await createBatchPdfDocument(items, resolveBatchContent(content), {
+      imageEncoding: request?.imageEncoding,
       onProgress: report,
     });
     const blob = pdf.output("blob");

@@ -822,6 +822,12 @@ export default {
     printQualityHigh: "高",
     printQualityUltra: "最高",
     printQualityDesc: "画像エクスポートおよび印刷のレンダリング品質を設定します",
+    pdfImageEncoding: "PDF 画像エンコード",
+    pdfImageEncodingJpeg: "JPEG",
+    pdfImageEncodingAuto: "自動",
+    pdfImageEncodingLossless: "可逆",
+    pdfImageEncodingDesc:
+      "自動：白黒ページは 300 dpi の可逆 1 ビット画像に変換し、カラーページは可逆と JPEG のうち小さい方を選択します。",
     exportImageMerged: "画像を 1 枚としてエクスポート",
     exportImageMergedDesc:
       "オフの場合、各ページを個別画像として ZIP ファイル内にエクスポートします。",
